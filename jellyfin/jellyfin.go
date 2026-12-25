@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/viper"
 
+	"github.com/donkahlero/jellypod/config"
 	"github.com/donkahlero/jellypod/model"
 )
 
@@ -32,7 +33,7 @@ type jellyfin struct {
 }
 
 func New() Jellyfin {
-	c, err := NewClientWithResponses(viper.GetString("JELLYFIN_URL"), WithHTTPClient(&http.Client{}))
+	c, err := NewClientWithResponses(viper.GetString(config.KeyJellyfinURL), WithHTTPClient(&http.Client{}))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -44,8 +45,8 @@ func New() Jellyfin {
 
 func (j *jellyfin) Login() error {
 	resp, err := j.client.AuthenticateUserByNameWithResponse(context.Background(), AuthenticateUserByNameJSONRequestBody{
-		Username: new(viper.GetString("JELLYFIN_USER")),
-		Pw:       new(viper.GetString("JELLYFIN_PASS")),
+		Username: new(viper.GetString(config.KeyJellyfinUser)),
+		Pw:       new(viper.GetString(config.KeyJellyfinPass)),
 	}, authHeader(""))
 	if err != nil {
 		return err

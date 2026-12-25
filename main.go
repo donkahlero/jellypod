@@ -2,22 +2,13 @@ package main
 
 import (
 	tea "charm.land/bubbletea/v2"
-	"github.com/donkahlero/jellypod/tui"
-	"github.com/spf13/viper"
-)
 
-const (
-	configPath = "$HOME/.jellypod"
-	configName = "config"
-	configType = "yaml"
+	"github.com/donkahlero/jellypod/config"
+	"github.com/donkahlero/jellypod/tui"
 )
 
 func main() {
-	viper.AddConfigPath(configPath)
-	viper.SetConfigName(configName)
-	viper.SetConfigType(configType)
-
-	if err := viper.ReadInConfig(); err != nil {
+	if err := config.Load(); err != nil {
 		panic(err)
 	}
 
@@ -25,11 +16,6 @@ func main() {
 		panic(err)
 	}
 
-	// jf := jellyfin.New()
-	//
-	//	if err := jf.Login(); err != nil {
-	//		panic(err)
-	//	}
 	//
 	// artists, err := jf.AlbumArtists()
 	//

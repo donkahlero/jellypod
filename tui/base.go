@@ -5,6 +5,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/donkahlero/jellypod/config"
+	"github.com/donkahlero/jellypod/jellyfin"
 )
 
 var (
@@ -28,6 +31,10 @@ var (
 		Padding(1, 2).
 		Align(lipgloss.Center)
 	tabGap = lipgloss.NewStyle().Foreground(highlightColor)
+	popup  = lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(highlightColor).
+		Padding(1, 2)
 
 	tabRowHeight = lipgloss.Height(inactiveTab.Render(""))
 )
@@ -36,13 +43,15 @@ type base struct {
 	width  int
 	height int
 
+	popup tea.Model
+
 	tabActive  int
 	tabName    []string
 	tabContent []tea.Model
 }
 
 func Base() base {
-	return base{
+	ret := base{
 		tabName: []string{
 			"iPod",
 			"Test",
@@ -52,6 +61,12 @@ func Base() base {
 			ipod{},
 		},
 	}
+
+	if !config.Complete() {
+		ret.popup = ConfigWizard()
+	}
+
+	return ret
 }
 
 func (b base) Init() tea.Cmd {
@@ -59,6 +74,10 @@ func (b base) Init() tea.Cmd {
 
 	for i, model := range b.tabContent {
 		cmds[i] = model.Init()
+	}
+
+	if b.popup != nil {
+		cmds = append(cmds, b.popup.Init())
 	}
 
 	return tea.Batch(cmds...)
@@ -83,10 +102,26 @@ func (b base) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		return b, tea.Batch(cmds...)
+	case configSavedMsg:
+		b.popup = nil
+
+		jf := jellyfin.New()
+		if err := jf.Login(); err != nil {
+			panic(err)
+		}
+
+		return b, nil
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc":
 			return b, tea.Quit
+		}
+
+		if b.popup != nil {
+			return b.updatePopup(msg)
+		}
+
+		switch msg.String() {
 		case "tab":
 			b.tabActive = min(b.tabActive+1, len(b.tabName)-1)
 			return b, nil
@@ -96,7 +131,22 @@ func (b base) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	if b.popup != nil {
+		var popupCmd, tabCmd tea.Cmd
+		b.popup, popupCmd = b.popup.Update(msg)
+		b.tabContent[b.tabActive], tabCmd = b.tabContent[b.tabActive].Update(msg)
+
+		return b, tea.Batch(popupCmd, tabCmd)
+	}
+
 	return b.updateFocused(msg)
+}
+
+func (b base) updatePopup(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	b.popup, cmd = b.popup.Update(msg)
+
+	return b, cmd
 }
 
 func (b base) updateFocused(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -156,7 +206,13 @@ func (b base) View() tea.View {
 		Height(h).
 		Render(b.tabContent[b.tabActive].View().Content)
 
-	v := tea.NewView(doc.Render(lipgloss.JoinVertical(lipgloss.Left, row, content)))
+	view := doc.Render(lipgloss.JoinVertical(lipgloss.Left, row, content))
+
+	if b.popup != nil {
+		view = overlayCentered(view, popup.Render(b.popup.View().Content))
+	}
+
+	v := tea.NewView(view)
 	v.AltScreen = true
 
 	return v
@@ -166,6 +222,16 @@ func (b base) View() tea.View {
 func (b base) windowSize() (int, int) {
 	return max(0, b.width-doc.GetHorizontalFrameSize()),
 		max(0, b.height-doc.GetVerticalFrameSize()-tabRowHeight)
+}
+
+func overlayCentered(background, foreground string) string {
+	x := max(0, (lipgloss.Width(background)-lipgloss.Width(foreground))/2)
+	y := max(0, (lipgloss.Height(background)-lipgloss.Height(foreground))/2)
+
+	return lipgloss.NewCompositor(
+		lipgloss.NewLayer(background),
+		lipgloss.NewLayer(foreground).X(x).Y(y).Z(1),
+	).Render()
 }
 
 // renderTabGap extends the tab row's bottom line to the window's right edge.
