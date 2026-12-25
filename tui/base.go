@@ -1,32 +1,63 @@
 package tui
 
 import (
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
-var baseBorderStyle = lipgloss.NewStyle().
-	Border(lipgloss.RoundedBorder()).
-	BorderForeground(lipgloss.Color("201")).
-	Padding(1, 2)
+var (
+	highlightColor = lipgloss.Color("201")
+
+	inactiveTabBorder = tabBorderWithBottom("┴", "─", "┴")
+	activeTabBorder   = tabBorderWithBottom("┘", " ", "└")
+
+	doc = lipgloss.NewStyle().
+		Padding(1, 2, 1, 2)
+	inactiveTab = lipgloss.NewStyle().
+			Border(inactiveTabBorder, true).
+			BorderForeground(highlightColor).
+			Padding(0, 1)
+	activeTab = inactiveTab.
+			Border(activeTabBorder, true)
+	window = lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		UnsetBorderTop().
+		BorderForeground(highlightColor).
+		Padding(1, 2).
+		Align(lipgloss.Center)
+	tabGap = lipgloss.NewStyle().Foreground(highlightColor)
+
+	tabRowHeight = lipgloss.Height(inactiveTab.Render(""))
+)
 
 type base struct {
-	focused  int
-	children []tea.Model
+	width  int
+	height int
+
+	tabActive  int
+	tabName    []string
+	tabContent []tea.Model
 }
 
 func Base() base {
 	return base{
-		children: []tea.Model{
-			ConfigWizard(),
+		tabName: []string{
+			"iPod",
+			"Test",
+		},
+		tabContent: []tea.Model{
+			ipod{},
+			ipod{},
 		},
 	}
 }
 
 func (b base) Init() tea.Cmd {
-	cmds := make([]tea.Cmd, len(b.children))
+	cmds := make([]tea.Cmd, len(b.tabContent))
 
-	for i, model := range b.children {
+	for i, model := range b.tabContent {
 		cmds[i] = model.Init()
 	}
 
@@ -36,15 +67,32 @@ func (b base) Init() tea.Cmd {
 func (b base) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		// Children only get the space inside the border and padding.
-		msg.Width -= baseBorderStyle.GetHorizontalFrameSize()
-		msg.Height -= baseBorderStyle.GetVerticalFrameSize()
+		b.width = msg.Width
+		b.height = msg.Height
 
-		return b.updateFocused(msg)
+		w, h := b.windowSize()
+
+		childMsg := tea.WindowSizeMsg{
+			Width:  max(0, w-window.GetHorizontalFrameSize()),
+			Height: max(0, h-window.GetVerticalFrameSize()),
+		}
+
+		cmds := make([]tea.Cmd, len(b.tabContent))
+		for i := range b.tabContent {
+			b.tabContent[i], cmds[i] = b.tabContent[i].Update(childMsg)
+		}
+
+		return b, tea.Batch(cmds...)
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc":
 			return b, tea.Quit
+		case "tab":
+			b.tabActive = min(b.tabActive+1, len(b.tabName)-1)
+			return b, nil
+		case "shift+tab":
+			b.tabActive = max(b.tabActive-1, 0)
+			return b, nil
 		}
 	}
 
@@ -53,14 +101,91 @@ func (b base) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (b base) updateFocused(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
-	b.children[b.focused], cmd = b.children[b.focused].Update(msg)
+	b.tabContent[b.tabActive], cmd = b.tabContent[b.tabActive].Update(msg)
 
 	return b, cmd
 }
 
 func (b base) View() tea.View {
-	ret := tea.NewView(baseBorderStyle.Render(b.children[b.focused].View().Content))
-	ret.AltScreen = true
+	w, h := b.windowSize()
 
-	return ret
+	var renderedTabs []string
+	tabsWidth := 0
+
+	for _, t := range b.tabName {
+		tabsWidth += lipgloss.Width(inactiveTab.Render(t))
+	}
+
+	gapWidth := w - tabsWidth
+
+	for i, t := range b.tabName {
+		var style lipgloss.Style
+		isFirst, isLast, isActive := i == 0, i == len(b.tabName)-1, i == b.tabActive
+
+		if isActive {
+			style = activeTab
+		} else {
+			style = inactiveTab
+		}
+		border, _, _, _, _ := style.GetBorder()
+		if isFirst && isActive {
+			border.BottomLeft = "│"
+		} else if isFirst && !isActive {
+			border.BottomLeft = "├"
+		}
+
+		// Without a gap, the last tab closes the window's top border itself.
+		if isLast && gapWidth <= 0 {
+			if isActive {
+				border.BottomRight = "│"
+			} else {
+				border.BottomRight = "┤"
+			}
+		}
+		style = style.Border(border)
+		renderedTabs = append(renderedTabs, style.Render(t))
+	}
+
+	if gapWidth > 0 {
+		renderedTabs = append(renderedTabs, renderTabGap(gapWidth))
+	}
+
+	row := lipgloss.JoinHorizontal(lipgloss.Bottom, renderedTabs...)
+	content := window.
+		Width(max(w, tabsWidth)).
+		Height(h).
+		Render(b.tabContent[b.tabActive].View().Content)
+
+	v := tea.NewView(doc.Render(lipgloss.JoinVertical(lipgloss.Left, row, content)))
+	v.AltScreen = true
+
+	return v
+}
+
+// windowSize returns the outer size of the window below the tab row.
+func (b base) windowSize() (int, int) {
+	return max(0, b.width-doc.GetHorizontalFrameSize()),
+		max(0, b.height-doc.GetVerticalFrameSize()-tabRowHeight)
+}
+
+// renderTabGap extends the tab row's bottom line to the window's right edge.
+func renderTabGap(width int) string {
+	blank := strings.Repeat(" ", width)
+	lines := make([]string, tabRowHeight)
+
+	for i := range lines {
+		lines[i] = blank
+	}
+
+	lines[len(lines)-1] = strings.Repeat("─", width-1) + lipgloss.RoundedBorder().TopRight
+
+	return tabGap.Render(strings.Join(lines, "\n"))
+}
+
+func tabBorderWithBottom(left, middle, right string) lipgloss.Border {
+	border := lipgloss.RoundedBorder()
+	border.BottomLeft = left
+	border.Bottom = middle
+	border.BottomRight = right
+	return border
 }
