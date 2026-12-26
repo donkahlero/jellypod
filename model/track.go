@@ -3,8 +3,11 @@ package model
 import (
 	"fmt"
 
+	"charm.land/bubbles/v2/list"
 	"github.com/google/uuid"
 )
+
+var _ list.DefaultItem = (*Track)(nil)
 
 type Track struct {
 	ID   uuid.UUID
@@ -24,4 +27,16 @@ func (t *Track) String() string {
 	}
 
 	return fmt.Sprintf("%02d %s", t.Number, t.Name)
+}
+
+func (t *Track) FilterValue() string {
+	return t.Name
+}
+
+func (t *Track) Title() string {
+	return t.Name
+}
+
+func (t *Track) Description() string {
+	return ""
 }

@@ -53,10 +53,12 @@ type base struct {
 func Base() base {
 	ret := base{
 		tabName: []string{
+			"Library",
 			"iPod",
 			"Test",
 		},
 		tabContent: []tea.Model{
+			Library(),
 			ipod{},
 			ipod{},
 		},
@@ -78,6 +80,8 @@ func (b base) Init() tea.Cmd {
 
 	if b.popup != nil {
 		cmds = append(cmds, b.popup.Init())
+	} else {
+		cmds = append(cmds, connectJellyfin)
 	}
 
 	return tea.Batch(cmds...)
@@ -96,21 +100,18 @@ func (b base) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			Height: max(0, h-window.GetVerticalFrameSize()),
 		}
 
-		cmds := make([]tea.Cmd, len(b.tabContent))
-		for i := range b.tabContent {
-			b.tabContent[i], cmds[i] = b.tabContent[i].Update(childMsg)
-		}
-
-		return b, tea.Batch(cmds...)
+		return b, b.updateAllTabs(childMsg)
 	case configSavedMsg:
 		b.popup = nil
 
-		jf := jellyfin.New()
-		if err := jf.Login(); err != nil {
-			panic(err)
-		}
+		return b, connectJellyfin
+	case jellyfinErrMsg:
+		// Most likely wrong credentials, so let the user fix the config.
+		wizard := ConfigWizard()
+		wizard.err = msg.err.Error()
+		b.popup = wizard
 
-		return b, nil
+		return b, wizard.Init()
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc":
@@ -129,17 +130,27 @@ func (b base) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			b.tabActive = max(b.tabActive-1, 0)
 			return b, nil
 		}
+
+		return b.updateFocused(msg)
 	}
 
+	// Everything except key presses goes to all tabs, so inactive tabs don't
+	// miss results like the Jellyfin client or loaded data.
+	var popupCmd tea.Cmd
 	if b.popup != nil {
-		var popupCmd, tabCmd tea.Cmd
 		b.popup, popupCmd = b.popup.Update(msg)
-		b.tabContent[b.tabActive], tabCmd = b.tabContent[b.tabActive].Update(msg)
-
-		return b, tea.Batch(popupCmd, tabCmd)
 	}
 
-	return b.updateFocused(msg)
+	return b, tea.Batch(popupCmd, b.updateAllTabs(msg))
+}
+
+func (b base) updateAllTabs(msg tea.Msg) tea.Cmd {
+	cmds := make([]tea.Cmd, len(b.tabContent))
+	for i := range b.tabContent {
+		b.tabContent[i], cmds[i] = b.tabContent[i].Update(msg)
+	}
+
+	return tea.Batch(cmds...)
 }
 
 func (b base) updatePopup(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -222,6 +233,27 @@ func (b base) View() tea.View {
 func (b base) windowSize() (int, int) {
 	return max(0, b.width-doc.GetHorizontalFrameSize()),
 		max(0, b.height-doc.GetVerticalFrameSize()-tabRowHeight)
+}
+
+type jellyfinReadyMsg struct {
+	jf jellyfin.Jellyfin
+}
+
+type jellyfinErrMsg struct {
+	err error
+}
+
+func connectJellyfin() tea.Msg {
+	jf, err := jellyfin.New()
+	if err != nil {
+		return jellyfinErrMsg{err}
+	}
+
+	if err := jf.Login(); err != nil {
+		return jellyfinErrMsg{err}
+	}
+
+	return jellyfinReadyMsg{jf}
 }
 
 func overlayCentered(background, foreground string) string {

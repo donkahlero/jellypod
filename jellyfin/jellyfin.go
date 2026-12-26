@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"mime"
 	"net/http"
 	"path/filepath"
@@ -32,15 +31,15 @@ type jellyfin struct {
 	client *ClientWithResponses
 }
 
-func New() Jellyfin {
+func New() (Jellyfin, error) {
 	c, err := NewClientWithResponses(viper.GetString(config.KeyJellyfinURL), WithHTTPClient(&http.Client{}))
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
 
 	return &jellyfin{
 		client: c,
-	}
+	}, nil
 }
 
 func (j *jellyfin) Login() error {
